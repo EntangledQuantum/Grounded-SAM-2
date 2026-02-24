@@ -23,8 +23,8 @@ if torch.cuda.get_device_properties(0).major >= 8:
     torch.backends.cudnn.allow_tf32 = True
 
 # init sam image predictor and video predictor model
-sam2_checkpoint = "./checkpoints/sam2.1_hiera_large.pt"
-model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
+sam2_checkpoint = "./checkpoints/sam2.1_hiera_small.pt"
+model_cfg = "configs/sam2.1/sam2.1_hiera_s.yaml"
 
 video_predictor = build_sam2_video_predictor(model_cfg, sam2_checkpoint)
 sam2_image_model = build_sam2(model_cfg, sam2_checkpoint)
@@ -40,11 +40,27 @@ grounding_model = AutoModelForZeroShotObjectDetection.from_pretrained(model_id).
 
 # setup the input image and text prompt for SAM 2 and Grounding DINO
 # VERY important: text queries need to be lowercased + end with a dot
-text = "car."
+text = "hand."
 
-# `video_dir` a directory of JPEG frames with filenames like `<frame_index>.jpg`  
+actual_video_dir = "/home/cognitron/Projects/AI_Projects/Video_analytics/ai_video_analytics/media/p_vid_low_Res.mp4"
+video_dir = "/home/cognitron/Projects/AI_Projects/Video_analytics/ai_video_analytics/media/hand"
 
-video_dir = "notebooks/videos/car"
+if not os.path.exists(video_dir):
+    os.makedirs(video_dir, exist_ok=True)
+    cap = cv2.VideoCapture(actual_video_dir)
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    sample_rate = max(1, round(fps / 20))
+    count = 0
+    frame_idx = 0
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        if count % sample_rate == 0:
+            cv2.imwrite(os.path.join(video_dir, f"{frame_idx:05d}.jpg"), frame)
+            frame_idx += 1
+        count += 1
+    cap.release()
 
 # scan all the JPEG frame names in this directory
 frame_names = [

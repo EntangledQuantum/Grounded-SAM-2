@@ -61,6 +61,7 @@ class CommonUtils:
             all_object_boxes = []
             all_object_ids = []
             all_class_names = []
+            all_object_scores = []  # Store scores for display
             object_id_to_name = {}
             with open(file_path, "r") as file:
                 json_data = json.load(file)
@@ -74,20 +75,24 @@ class CommonUtils:
                     all_object_boxes.append([x1, y1, x2, y2])
                     # box name
                     class_name = obj_item["class_name"]
+                    # Get score/logit if available (backward compatible - defaults to 0.0)
+                    score = obj_item.get("logit", 0.0)
                     
                     # build id list and id2name mapping
                     all_object_ids.append(instance_id)
                     all_class_names.append(class_name)
+                    all_object_scores.append(score)
                     object_id_to_name[instance_id] = class_name
             
             # Adjust object id and boxes to ascending order
-            paired_id_and_box = zip(all_object_ids, all_object_boxes, all_class_names)
-            sorted_pair = sorted(paired_id_and_box, key=lambda pair: pair[0])
+            paired_data = zip(all_object_ids, all_object_boxes, all_class_names, all_object_scores)
+            sorted_pair = sorted(paired_data, key=lambda pair: pair[0])
             
             # Because we get the mask data as ascending order, so we also need to ascend box and ids
             all_object_ids = [pair[0] for pair in sorted_pair]
             all_object_boxes = [pair[1] for pair in sorted_pair]
             all_class_names = [pair[2] for pair in sorted_pair]
+            all_object_scores = [pair[3] for pair in sorted_pair]
             
             detections = sv.Detections(
                 xyxy=np.array(all_object_boxes),
@@ -95,10 +100,13 @@ class CommonUtils:
                 class_id=np.array(all_object_ids, dtype=np.int32),
             )
             
-            # custom label to show both id and class name
-            labels = [
-                f"{instance_id}: {class_name}" for instance_id, class_name in zip(all_object_ids, all_class_names)
-            ]
+            # custom label to show id, class name, and score (if available)
+            labels = []
+            for instance_id, class_name, score in zip(all_object_ids, all_class_names, all_object_scores):
+                if score > 0.0:
+                    labels.append(f"{instance_id}: {class_name} ({score:.2f})")
+                else:
+                    labels.append(f"{instance_id}: {class_name}")
             
             box_annotator = sv.BoxAnnotator()
             annotated_frame = box_annotator.annotate(scene=image.copy(), detections=detections)

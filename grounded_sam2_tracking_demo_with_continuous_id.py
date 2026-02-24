@@ -26,7 +26,7 @@ if torch.cuda.get_device_properties(0).major >= 8:
     torch.backends.cudnn.allow_tf32 = True
 
 # init sam image predictor and video predictor model
-sam2_checkpoint = "./checkpoints/sam2.1_hiera_large.pt"
+sam2_checkpoint = "/home/cognitron/Projects/AI_Projects/Video_analytics/ai_video_analytics/Grounded-SAM-2/checkpoints/sam2.1_hiera_large.pt"
 model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
 device = "cuda" if torch.cuda.is_available() else "cpu"
 print("device", device)
@@ -44,14 +44,14 @@ grounding_model = AutoModelForZeroShotObjectDetection.from_pretrained(model_id).
 
 # setup the input image and text prompt for SAM 2 and Grounding DINO
 # VERY important: text queries need to be lowercased + end with a dot
-text = "car."
+text = "gloves."
 
 # `video_dir` a directory of JPEG frames with filenames like `<frame_index>.jpg`  
-video_dir = "notebooks/videos/car"
+video_dir = "/home/cognitron/Projects/AI_Projects/Video_analytics/datasets/output_label/sliding_1080p/images"
 # 'output_dir' is the directory to save the annotated frames
 output_dir = "./outputs"
 # 'output_video_path' is the path to save the final video
-output_video_path = "./outputs/output.mp4"
+output_video_path = "./outputs/sliding_demo.mp4"
 # create the output directory
 CommonUtils.creat_dirs(output_dir)
 mask_data_dir = os.path.join(output_dir, "mask_data")
@@ -64,11 +64,11 @@ frame_names = [
     p for p in os.listdir(video_dir)
     if os.path.splitext(p)[-1] in [".jpg", ".jpeg", ".JPG", ".JPEG", ".png", ".PNG"]
 ]
-frame_names.sort(key=lambda p: int(os.path.splitext(p)[0]))
+frame_names.sort(key=lambda p: int(os.path.splitext(p)[0].split("_")[-1]))
 
 # init video predictor state
 inference_state = video_predictor.init_state(video_path=video_dir, offload_video_to_cpu=True, async_loading_frames=True)
-step = 20 # the step to sample frames for Grounding DINO predictor
+step = 10 # the step to sample frames for Grounding DINO predictor
 
 sam2_masks = MaskDictionaryModel()
 PROMPT_TYPE_FOR_VIDEO = "mask" # box, mask or point
@@ -95,8 +95,8 @@ for start_frame_idx in range(0, len(frame_names), step):
     results = processor.post_process_grounded_object_detection(
         outputs,
         inputs.input_ids,
-        threshold=0.25,
-        text_threshold=0.25,
+        threshold=0.60,
+        text_threshold=0.70,
         target_sizes=[image.size[::-1]]
     )
 
@@ -107,6 +107,9 @@ for start_frame_idx in range(0, len(frame_names), step):
     input_boxes = results[0]["boxes"] # .cpu().numpy()
     # print("results[0]",results[0])
     OBJECTS = results[0]["labels"]
+    # Get Grounding DINO detection scores (confidence of what was detected)
+    DINO_SCORES = results[0]["scores"]  # This is what tells us detection confidence
+    
     if input_boxes.shape[0] != 0:
         # prompt SAM 2 image predictor to get the mask for the object
         masks, scores, logits = image_predictor.predict(
@@ -129,7 +132,8 @@ for start_frame_idx in range(0, len(frame_names), step):
 
         # If you are using point prompts, we uniformly sample positive points based on the mask
         if mask_dict.promote_type == "mask":
-            mask_dict.add_new_frame_annotation(mask_list=torch.tensor(masks).to(device), box_list=torch.tensor(input_boxes), label_list=OBJECTS)
+            # Use Grounding DINO scores (detection confidence), not SAM2 scores (mask quality)
+            mask_dict.add_new_frame_annotation(mask_list=torch.tensor(masks).to(device), box_list=torch.tensor(input_boxes), label_list=OBJECTS, scores_list=DINO_SCORES)
         else:
             raise NotImplementedError("SAM 2 video predictor only support mask prompts")
 
@@ -165,7 +169,10 @@ for start_frame_idx in range(0, len(frame_names), step):
             
             for i, out_obj_id in enumerate(out_obj_ids):
                 out_mask = (out_mask_logits[i] > 0.0) # .cpu().numpy()
-                object_info = ObjectInfo(instance_id = out_obj_id, mask = out_mask[0], class_name = mask_dict.get_target_class_name(out_obj_id))
+                # Use the original Grounding DINO detection score for this object
+                # This preserves the detection confidence throughout tracking
+                original_dino_score = mask_dict.get_target_logit(out_obj_id)
+                object_info = ObjectInfo(instance_id = out_obj_id, mask = out_mask[0], class_name = mask_dict.get_target_class_name(out_obj_id), logit = original_dino_score)
                 object_info.update_box()
                 frame_masks.labels[out_obj_id] = object_info
                 image_base_name = frame_names[out_frame_idx].split(".")[0]

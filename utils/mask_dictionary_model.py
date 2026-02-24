@@ -14,7 +14,7 @@ class MaskDictionaryModel:
     promote_type:str = "mask"
     labels:dict = field(default_factory=dict)
 
-    def add_new_frame_annotation(self, mask_list, box_list, label_list, background_value = 0):
+    def add_new_frame_annotation(self, mask_list, box_list, label_list, background_value = 0, scores_list = None):
         mask_img = torch.zeros(mask_list.shape[-2:])
         anno_2d = {}
         for idx, (mask, box, label) in enumerate(zip(mask_list, box_list, label_list)):
@@ -27,7 +27,9 @@ class MaskDictionaryModel:
             # print("label", label)
             name = label
             box = box # .numpy().tolist()
-            new_annotation = ObjectInfo(instance_id = final_index, mask = mask, class_name = name, x1 = box[0], y1 = box[1], x2 = box[2], y2 = box[3])
+            # Get score if available, otherwise default to 0.0
+            score = float(scores_list[idx]) if scores_list is not None else 0.0
+            new_annotation = ObjectInfo(instance_id = final_index, mask = mask, class_name = name, x1 = box[0], y1 = box[1], x2 = box[2], y2 = box[3], logit = score)
             anno_2d[final_index] = new_annotation
 
         # np.save(os.path.join(output_dir, output_file_name), mask_img.numpy().astype(np.uint16))
@@ -52,6 +54,7 @@ class MaskDictionaryModel:
                     new_mask_copy.mask = seg_mask.mask
                     new_mask_copy.instance_id = object_info.instance_id
                     new_mask_copy.class_name = seg_mask.class_name
+                    new_mask_copy.logit = seg_mask.logit  # preserve score
                     break
                 
             if not flag:
@@ -60,6 +63,7 @@ class MaskDictionaryModel:
                 new_mask_copy.instance_id = objects_count
                 new_mask_copy.mask = seg_mask.mask
                 new_mask_copy.class_name = seg_mask.class_name
+                new_mask_copy.logit = seg_mask.logit  # preserve score
             updated_masks[flag] = new_mask_copy
         self.labels = updated_masks
         return objects_count
